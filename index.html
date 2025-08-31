@@ -1,0 +1,234 @@
+
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Todo App – Mini‑application</title>
+  <meta name="description" content="Mini application Todo avec filtres, recherche et persistance locale." />
+  <!-- Tailwind via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Focus visible amélioré */
+    :focus-visible { outline: 2px solid; outline-offset: 2px; }
+  </style>
+</head>
+<body class="min-h-screen bg-gray-50 text-gray-900 antialiased">
+  <main class="max-w-3xl mx-auto p-6">
+    <header class="mb-8">
+      <h1 class="text-3xl font-bold tracking-tight">Gestionnaire de tâches</h1>
+      <p class="text-sm text-gray-600 mt-1">Caring · Connecting · Challenging — restez organisé·e et productif·ve.</p>
+    </header>
+
+    <!-- Formulaire d'ajout -->
+    <section class="bg-white rounded-2xl shadow p-4 md:p-6 mb-6">
+      <form id="todo-form" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-start" aria-label="Ajouter une tâche">
+        <div class="md:col-span-7">
+          <label for="todo-input" class="sr-only">Intitulé de la tâche</label>
+          <input id="todo-input" name="title" type="text" required minlength="2" placeholder="Ex. Préparer la présentation…" class="w-full rounded-xl border border-gray-300 px-3 py-2 focus:border-gray-500" />
+        </div>
+        <div class="md:col-span-3">
+          <label for="todo-date" class="sr-only">Échéance</label>
+          <input id="todo-date" name="due" type="date" class="w-full rounded-xl border border-gray-300 px-3 py-2 focus:border-gray-500" />
+        </div>
+        <div class="md:col-span-2 flex gap-2">
+          <button type="submit" class="flex-1 rounded-xl bg-black text-white px-4 py-2 font-medium shadow hover:opacity-90">Ajouter</button>
+          <button type="button" id="clear-completed" class="hidden md:block rounded-xl border px-4 py-2">Effacer terminées</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Outils (recherche + filtres) -->
+    <section class="bg-white rounded-2xl shadow p-4 md:p-6 mb-6">
+      <div class="flex flex-col md:flex-row md:items-center gap-3 md:gap-4">
+        <div class="flex-1">
+          <label for="search" class="sr-only">Rechercher</label>
+          <input id="search" type="search" placeholder="Rechercher une tâche…" class="w-full rounded-xl border border-gray-300 px-3 py-2 focus:border-gray-500" />
+        </div>
+        <div class="flex items-center gap-2" role="tablist" aria-label="Filtres">
+          <button class="filter pill active" data-filter="all" role="tab" aria-selected="true">Toutes</button>
+          <button class="filter pill" data-filter="active" role="tab" aria-selected="false">Actives</button>
+          <button class="filter pill" data-filter="completed" role="tab" aria-selected="false">Terminées</button>
+        </div>
+        <div class="text-sm text-gray-600" id="counters" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- Liste -->
+    <section class="bg-white rounded-2xl shadow overflow-hidden" aria-labelledby="list-title">
+      <h2 id="list-title" class="sr-only">Liste des tâches</h2>
+      <ul id="todo-list" class="divide-y divide-gray-100"></ul>
+      <div id="empty" class="p-6 text-center text-gray-500 hidden">Aucune tâche pour le moment.</div>
+    </section>
+
+    <footer class="mt-10 text-xs text-gray-500 text-center">
+      <p>Made with ❤️ for un rapport de stage – Pas de cookies, données stockées localement.</p>
+    </footer>
+  </main>
+
+  <script type="module">
+    // ====== Utilitaires ======
+    const $$ = (sel, ctx=document) => Array.from(ctx.querySelectorAll(sel));
+    const $ = (sel, ctx=document) => ctx.querySelector(sel);
+
+    // ====== Modèle ======
+    const STORAGE_KEY = 'todo-items-v1';
+    const load = () => {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? []; }
+      catch { return []; }
+    };
+    const save = (items) => localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+
+    /** @typedef {{ id:string, title:string, completed:boolean, createdAt:number, due?:string }} Todo */
+
+    /** @type {Todo[]} */
+    let state = load();
+
+    // ====== DOM refs ======
+    const form = $('#todo-form');
+    const input = $('#todo-input');
+    const dateInput = $('#todo-date');
+    const list = $('#todo-list');
+    const empty = $('#empty');
+    const counters = $('#counters');
+    const clearCompletedBtn = $('#clear-completed');
+
+    const filterButtons = $$('.filter');
+    let currentFilter = 'all';
+    let currentQuery = '';
+
+    // ====== Rendu d'un item ======
+    const itemTemplate = (todo) => {
+      const dueTxt = todo.due ? new Date(todo.due + 'T00:00:00').toLocaleDateString() : '';
+      return `
+        <li class="group p-4 md:p-5 flex items-start gap-3" data-id="${todo.id}">
+          <input type="checkbox" ${todo.completed ? 'checked' : ''}
+                 class="mt-1 shrink-0 h-5 w-5 rounded border-gray-300" aria-label="Marquer terminé" />
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2">
+              <p class="title break-words ${todo.completed ? 'line-through text-gray-400' : ''}">${escapeHtml(todo.title)}</p>
+              ${dueTxt ? `<span class="text-xs rounded-full border px-2 py-0.5 ${badgeClass(todo)}">Échéance : ${dueTxt}</span>` : ''}
+            </div>
+            <div class="hidden group-hover:flex gap-2 mt-2">
+              <button class="btn-edit text-sm underline">Éditer</button>
+              <button class="btn-delete text-sm underline">Supprimer</button>
+            </div>
+          </div>
+        </li>`;
+    };
+
+    const badgeClass = (todo) => {
+      if (todo.completed) return 'border-green-300 text-green-700';
+      if (todo.due && new Date(todo.due) < today()) return 'border-red-300 text-red-700';
+      return 'border-gray-300 text-gray-600';
+    };
+
+    const today = () => new Date(new Date().toDateString()); // normalise à 00:00
+
+    const escapeHtml = (s='') => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c]));
+
+    // ====== Filtrage & tri ======
+    const matchesFilter = (t) => (
+      (currentFilter === 'all') ||
+      (currentFilter === 'active' && !t.completed) ||
+      (currentFilter === 'completed' && t.completed)
+    );
+
+    const matchesQuery = (t) => t.title.toLowerCase().includes(currentQuery);
+
+    const sortTodos = (a,b) => {
+      // 1) non terminées avant terminées
+      if (a.completed !== b.completed) return a.completed ? 1 : -1;
+      // 2) par date d'échéance (proches d'abord), puis par création
+      const ad = a.due ? new Date(a.due).getTime() : Infinity;
+      const bd = b.due ? new Date(b.due).getTime() : Infinity;
+      if (ad !== bd) return ad - bd;
+      return b.createdAt - a.createdAt; // récents d'abord
+    };
+
+    // ====== Rendu global ======
+    const render = () => {
+      const filtered = state.filter(matchesFilter).filter(matchesQuery).sort(sortTodos);
+      list.innerHTML = filtered.map(itemTemplate).join('');
+      empty.classList.toggle('hidden', filtered.length !== 0);
+      updateCounters();
+      clearCompletedBtn.classList.toggle('hidden', state.some(t => t.completed));
+    };
+
+    const updateCounters = () => {
+      const total = state.length;
+      const active = state.filter(t => !t.completed).length;
+      const done = total - active;
+      counters.textContent = `${active} actives · ${done} terminées · ${total} total`;
+    };
+
+    // ====== Actions ======
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const title = input.value.trim();
+      if (!title) return;
+      const due = dateInput.value || undefined;
+      state.unshift({ id: crypto.randomUUID(), title, completed: false, createdAt: Date.now(), due });
+      save(state); input.value=''; dateInput.value=''; render();
+      input.focus();
+    });
+
+    clearCompletedBtn.addEventListener('click', () => {
+      state = state.filter(t => !t.completed);
+      save(state); render();
+    });
+
+    // Délégation pour les actions de ligne
+    list.addEventListener('click', (e) => {
+      const li = e.target.closest('li[data-id]');
+      if (!li) return;
+      const id = li.dataset.id;
+      const t = state.find(x => x.id === id);
+      if (!t) return;
+
+      if (e.target.matches('input[type="checkbox"]')) {
+        t.completed = e.target.checked; save(state); render();
+      }
+      if (e.target.matches('.btn-delete')) {
+        state = state.filter(x => x.id !== id); save(state); render();
+      }
+      if (e.target.matches('.btn-edit')) {
+        startInlineEdit(li, t);
+      }
+    });
+
+    const startInlineEdit = (li, todo) => {
+      const titleEl = li.querySelector('.title');
+      const old = todo.title;
+      const input = document.createElement('input');
+      input.type = 'text'; input.value = old; input.className = 'border rounded px-2 py-1 w-full';
+      titleEl.replaceWith(input); input.focus(); input.select();
+
+      const commit = () => {
+        const val = input.value.trim();
+        todo.title = val || old; save(state); render();
+      };
+      input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') commit(); if (ev.key === 'Escape') { render(); }});
+      input.addEventListener('blur', commit);
+    };
+
+    // Recherche & filtres
+    $('#search').addEventListener('input', (e) => {
+      currentQuery = e.target.value.trim().toLowerCase(); render();
+    });
+
+    filterButtons.forEach(btn => {
+      btn.classList.add('px-3','py-1.5','rounded-full','border');
+      btn.addEventListener('click', () => {
+        filterButtons.forEach(b => { b.classList.remove('active','bg-black','text-white'); b.setAttribute('aria-selected','false'); });
+        btn.classList.add('active','bg-black','text-white');
+        btn.setAttribute('aria-selected','true');
+        currentFilter = btn.dataset.filter; render();
+      });
+    });
+
+    // Premier rendu
+    render();
+  </script>
+</body>
+</html>
